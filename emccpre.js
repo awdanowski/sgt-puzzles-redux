@@ -892,6 +892,8 @@ var board_style = {
     style: "modern",
     // "system" (follow prefers-color-scheme), "light" or "dark".
     appearance: "system",
+    // The Colour Preset, one of board_colour_presets.
+    preset: "standard",
     // Whether the puzzle has sent a board element yet. Until then,
     // nothing tells us it has a board we can draw.
     converted: false,
@@ -907,34 +909,113 @@ var board_style = {
 };
 var board_style_key = "puzzles board style";
 var board_appearance_key = "puzzles appearance";
+var board_colour_preset_key = "puzzles colour preset";
+// The Colour Presets, as the View menu orders them. Each replaces the
+// Modern defaults under Modern only; Custom Colours still win, and so do
+// forced colours where there are none.
+var board_colour_presets = ["standard", "high-contrast", "yellow-on-black",
+                            "colour-blind-safe"];
 
-// Default element colours, as #rrggbb, by puzzle name, colour name,
-// appearance ("light" or "dark") and contrast ("normal", or "more" for
-// prefers-contrast: more). They're the same as the Mac app's Modern
-// defaults, with its Increase Contrast values for "more". "background"
-// is the canvas around the board. "odd-tiles" and "even-tiles" are the
-// tiles with odd and even numbers, as the Mac colours them. "flash" and "flash-alternate" are the
-// two phases of a completion flash, the Mac's "Flash light" and "Flash
-// dark".
+// Default element colours, as #rrggbb, by puzzle name, Colour Preset
+// (board_colour_presets), appearance ("light" or "dark"), contrast
+// ("normal", or "more" for prefers-contrast: more) and colour name.
+// They're copied from the Mac app's resolved Modern colours for each
+// preset, Increase Contrast included, in mac/WebTests/fixtures/
+// fifteen-presets.json; don't edit them by hand. "background" is the
+// canvas around the board. "odd-tiles" and "even-tiles" are the tiles
+// with odd and even numbers, as the Mac colours them. "flash" and
+// "flash-alternate" are the two phases of a completion flash, the Mac's
+// "Flash light" and "Flash dark".
 var element_colour_defaults = {
     "Fifteen": {
-        "background":   { light: { normal: "#f5f5f7", more: "#ffffff" },
-                          dark:  { normal: "#1c1c1e", more: "#0f0f10" } },
-        "board":        { light: { normal: "#8a8a8f", more: "#86868b" },
-                          dark:  { normal: "#6e6e73", more: "#6c6c70" } },
-        "spaces":       { light: { normal: "#8a8a8f", more: "#86868b" },
-                          dark:  { normal: "#6e6e73", more: "#6c6c70" } },
-        "odd-tiles":    { light: { normal: "#f5f5f7", more: "#ffffff" },
-                          dark:  { normal: "#1c1c1e", more: "#0f0f10" } },
-        "even-tiles":   { light: { normal: "#f5f5f7", more: "#ffffff" },
-                          dark:  { normal: "#1c1c1e", more: "#0f0f10" } },
-        "tile-numbers": { light: { normal: "#1d1d1f", more: "#000000" },
-                          dark:  { normal: "#f2f2f7", more: "#ffffff" } },
-        "flash":        { light: { normal: "#86868b", more: "#6e6e73" },
-                          dark:  { normal: "#c7c7cc", more: "#f2f2f7" } },
-        "flash-alternate":
-                        { light: { normal: "#3a3a3c", more: "#242426" },
-                          dark:  { normal: "#6c6c70", more: "#7c7c80" } }
+        "standard": {
+            light: {
+                normal: { "background": "#f5f5f7", "board": "#8a8a8f",
+                          "spaces": "#8a8a8f", "odd-tiles": "#f5f5f7",
+                          "even-tiles": "#f5f5f7", "tile-numbers": "#1d1d1f",
+                          "flash": "#86868b", "flash-alternate": "#3a3a3c" },
+                more: { "background": "#ffffff", "board": "#86868b",
+                        "spaces": "#86868b", "odd-tiles": "#ffffff",
+                        "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                        "flash": "#6e6e73", "flash-alternate": "#242426" }
+            },
+            dark: {
+                normal: { "background": "#1c1c1e", "board": "#6e6e73",
+                          "spaces": "#6e6e73", "odd-tiles": "#1c1c1e",
+                          "even-tiles": "#1c1c1e", "tile-numbers": "#f2f2f7",
+                          "flash": "#c7c7cc", "flash-alternate": "#6c6c70" },
+                more: { "background": "#0f0f10", "board": "#6c6c70",
+                        "spaces": "#6c6c70", "odd-tiles": "#0f0f10",
+                        "even-tiles": "#0f0f10", "tile-numbers": "#ffffff",
+                        "flash": "#f2f2f7", "flash-alternate": "#7c7c80" }
+            }
+        },
+        "high-contrast": {
+            light: {
+                normal: { "background": "#ffffff", "board": "#000000",
+                          "spaces": "#000000", "odd-tiles": "#ffffff",
+                          "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                          "flash": "#767676", "flash-alternate": "#000000" },
+                more: { "background": "#ffffff", "board": "#000000",
+                        "spaces": "#000000", "odd-tiles": "#ffffff",
+                        "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                        "flash": "#767676", "flash-alternate": "#000000" }
+            },
+            dark: {
+                normal: { "background": "#000000", "board": "#ffffff",
+                          "spaces": "#ffffff", "odd-tiles": "#000000",
+                          "even-tiles": "#000000", "tile-numbers": "#ffffff",
+                          "flash": "#ffffff", "flash-alternate": "#767676" },
+                more: { "background": "#000000", "board": "#ffffff",
+                        "spaces": "#ffffff", "odd-tiles": "#000000",
+                        "even-tiles": "#000000", "tile-numbers": "#ffffff",
+                        "flash": "#ffffff", "flash-alternate": "#767676" }
+            }
+        },
+        "yellow-on-black": {
+            light: {
+                normal: { "background": "#000000", "board": "#ffff00",
+                          "spaces": "#ffff00", "odd-tiles": "#000000",
+                          "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                          "flash": "#ffff00", "flash-alternate": "#707000" },
+                more: { "background": "#000000", "board": "#ffff00",
+                        "spaces": "#ffff00", "odd-tiles": "#000000",
+                        "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                        "flash": "#ffff00", "flash-alternate": "#707000" }
+            },
+            dark: {
+                normal: { "background": "#000000", "board": "#ffff00",
+                          "spaces": "#ffff00", "odd-tiles": "#000000",
+                          "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                          "flash": "#ffff00", "flash-alternate": "#707000" },
+                more: { "background": "#000000", "board": "#ffff00",
+                        "spaces": "#ffff00", "odd-tiles": "#000000",
+                        "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                        "flash": "#ffff00", "flash-alternate": "#707000" }
+            }
+        },
+        "colour-blind-safe": {
+            light: {
+                normal: { "background": "#f5f5f7", "board": "#8a8a8f",
+                          "spaces": "#8a8a8f", "odd-tiles": "#f5f5f7",
+                          "even-tiles": "#f5f5f7", "tile-numbers": "#1d1d1f",
+                          "flash": "#86868b", "flash-alternate": "#3a3a3c" },
+                more: { "background": "#ffffff", "board": "#86868b",
+                        "spaces": "#86868b", "odd-tiles": "#ffffff",
+                        "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                        "flash": "#6e6e73", "flash-alternate": "#242426" }
+            },
+            dark: {
+                normal: { "background": "#1c1c1e", "board": "#6e6e73",
+                          "spaces": "#6e6e73", "odd-tiles": "#1c1c1e",
+                          "even-tiles": "#1c1c1e", "tile-numbers": "#f2f2f7",
+                          "flash": "#c7c7cc", "flash-alternate": "#6c6c70" },
+                more: { "background": "#0f0f10", "board": "#6c6c70",
+                        "spaces": "#6c6c70", "odd-tiles": "#0f0f10",
+                        "even-tiles": "#0f0f10", "tile-numbers": "#ffffff",
+                        "flash": "#f2f2f7", "flash-alternate": "#7c7c80" }
+            }
+        }
     }
 };
 
@@ -1089,15 +1170,18 @@ function custom_colours_save() {
     }
 }
 
-// Read the board style and appearance, falling back to Modern and
-// System if they're missing, unknown or storage is unavailable, and
-// this puzzle's Custom Colours.
+// Read the board style, appearance and Colour Preset, falling back to
+// Modern, System and Standard if they're missing, unknown or storage is
+// unavailable, and this puzzle's Custom Colours.
 function board_style_load() {
     var style = board_setting_load(board_style_key);
     board_style.style = (style === "classic" ? "classic" : "modern");
     var appearance = board_setting_load(board_appearance_key);
     board_style.appearance = (appearance === "light" ||
                               appearance === "dark" ? appearance : "system");
+    var preset = board_setting_load(board_colour_preset_key);
+    board_style.preset = (board_colour_presets.indexOf(preset) >= 0 ?
+                          preset : "standard");
     board_style.custom = custom_colours_parse(
         board_setting_load(custom_colours_key()));
 }
@@ -1183,7 +1267,7 @@ function board_style_modern() {
 // over `under` (#rrggbb) if given, or else over its usual colour.
 function element_colour(name, under) {
     var table = element_colour_table();
-    if (table === null || !table[name])
+    if (table === null || !table.standard.light.normal[name])
         return null;
     var custom = board_style.custom[board_appearance()][name];
     if (custom)
@@ -1194,7 +1278,7 @@ function element_colour(name, under) {
                                    system.over ? element_colour(system.over) :
                                    null);
     }
-    return table[name][board_appearance()][board_contrast()];
+    return table[board_style.preset][board_appearance()][board_contrast()][name];
 }
 
 // Black or white, whichever contrasts more with `colour` (#rrggbb), by
@@ -1317,16 +1401,21 @@ var page_dark_background = { normal: "#1c1c1e", more: "#0f0f10" };
 // The page's background around the canvas follows the board's, and
 // the page follows the board's appearance: under Dark, its own rules
 // in jspage.pl restyle it, on the board's Background under Modern.
-// Under Light it's left exactly as it was.
+// Under Light it's left exactly as it was. Yellow on Black is a dark
+// scheme in either appearance, so a board drawn in it gets the Dark
+// page too, except under forced colours, which win over the preset.
 function board_style_page_background() {
     var root = document.documentElement;
     var background = null;
-    if (board_style.converted && board_style_modern())
+    var drawn = board_style.converted && board_style_modern();
+    if (drawn)
         background = element_colour("background");
     if (colours.length > 0 || background !== null)
         root.style.setProperty("--puzzle-background",
                                background || colours[0]);
-    if (board_appearance() === "dark") {
+    if (board_appearance() === "dark" ||
+        (drawn && board_style.preset === "yellow-on-black" &&
+         !board_forced_colours())) {
         root.setAttribute("data-appearance", "dark");
         root.style.setProperty("--page-background", background ||
                                page_dark_background[board_contrast()]);
@@ -1353,15 +1442,15 @@ function board_restyle() {
 }
 
 // The default for one Custom Colour under `appearance`, as #rrggbb,
-// as the Colours dialog shows it. Under forced colours it's the
-// system colour, whatever its alpha. A puzzle without its own table
-// shows Fifteen's, the Modern defaults it will start from.
+// as the Colours dialog shows it: the Colour Preset's. Under forced
+// colours it's the system colour, whatever its alpha. A puzzle without
+// its own table shows Fifteen's, the Modern defaults it will start from.
 function custom_colour_default(name, appearance) {
     if (board_forced_colours() && element_system_colours[name])
         return board_colour_hex(
             board_system_colour_rgba(element_system_colours[name].system));
     var table = element_colour_table() || element_colour_defaults["Fifteen"];
-    return table[name][appearance][board_contrast()];
+    return table[board_style.preset][appearance][board_contrast()][name];
 }
 
 // Game > Colours...: the player's Custom Colours for this puzzle, for
@@ -1497,13 +1586,14 @@ function board_setting_menu(name, field, key) {
     }
 }
 
-// Set up the Board style and Appearance submenus and follow the
-// browser's colour scheme, contrast and forced colours. Called at
-// startup, before the first redraw.
+// Set up the Board style, Appearance and Colour preset submenus and
+// follow the browser's colour scheme, contrast and forced colours.
+// Called at startup, before the first redraw.
 function board_style_init() {
     board_style_load();
     board_setting_menu("boardstyle", "style", board_style_key);
     board_setting_menu("appearance", "appearance", board_appearance_key);
+    board_setting_menu("colourpreset", "preset", board_colour_preset_key);
     board_style_page_background();
     [board_dark_query, board_contrast_query, board_forced_query].forEach(
         function(query) {

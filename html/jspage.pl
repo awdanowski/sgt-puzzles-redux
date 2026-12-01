@@ -386,8 +386,9 @@ main {
     color: transparent;
 }
 
-/* The page follows the board's Appearance. Under Dark, emccpre.js
- * sets data-appearance="dark" on the root and --page-background to the
+/* The page follows the board's Appearance. Under Dark, or a board
+ * drawn in the Yellow on Black Colour Preset, emccpre.js sets
+ * data-appearance="dark" on the root and --page-background to the
  * board's Background, and these rules restyle what the rules above
  * draw in light colours. Under Light, none of them apply. */
 :root[data-appearance=dark] {
@@ -496,6 +497,16 @@ ${unfinishedpara}
         value="light"> Light</label></li>
       <li><label><input type="radio" class="tick" name="appearance"
         value="dark"> Dark</label></li>
+    </ul></div></li>
+    <li><div tabindex="0">Colour preset<ul role="menu" id="colourpreset">
+      <li><label><input type="radio" class="tick" name="colourpreset"
+        value="standard"> Standard</label></li>
+      <li><label><input type="radio" class="tick" name="colourpreset"
+        value="high-contrast"> High Contrast</label></li>
+      <li><label><input type="radio" class="tick" name="colourpreset"
+        value="yellow-on-black"> Yellow on Black</label></li>
+      <li><label><input type="radio" class="tick" name="colourpreset"
+        value="colour-blind-safe"> Colour-blind Safe</label></li>
     </ul></div></li>
     <li><button type="button" id="colours">Colours...</button></li>
     <li role="separator"></li>
