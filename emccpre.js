@@ -391,7 +391,7 @@ var board_square_press = null;
 // The puzzles, by name, whose tiles a press on the accessible board
 // doesn't click, because a click there could do something other than
 // move that tile: it only says the tile can't move.
-var board_tile_presses_send_nothing = [];
+var board_tile_presses_send_nothing = ["Sixteen"];
 
 function board_overlay_create() {
     var parent = onscreen_canvas.parentNode;
@@ -1305,7 +1305,8 @@ var board_colour_presets = ["standard", "high-contrast", "yellow-on-black",
 // ("normal", or "more" for prefers-contrast: more) and colour name.
 // They're copied from the Mac app's resolved Modern colours for each
 // preset, Increase Contrast included, in mac/WebTests/fixtures/
-// fifteen-presets.json; don't edit them by hand. "background" is the
+// fifteen-presets.json (and Sixteen's in sixteen-presets.json); don't
+// edit them by hand. "background" is the
 // canvas around the board. "odd-tiles" and "even-tiles" are the tiles
 // with odd and even numbers, as the Mac colours them. "flash" and
 // "flash-alternate" are the two phases of a completion flash, the Mac's
@@ -1401,6 +1402,112 @@ var element_colour_defaults = {
                         "spaces": "#6c6c70", "odd-tiles": "#0f0f10",
                         "even-tiles": "#0f0f10", "tile-numbers": "#ffffff",
                         "flash": "#f2f2f7", "flash-alternate": "#7c7c80" }
+            }
+        }
+    },
+    "Sixteen": {
+        "standard": {
+            light: {
+                normal: { "background": "#f5f5f7", "board": "#8a8a8f",
+                          "spaces": "#8a8a8f", "odd-tiles": "#f5f5f7",
+                          "even-tiles": "#f5f5f7", "tile-numbers": "#1d1d1f",
+                          "flash": "#86868b", "flash-alternate": "#3a3a3c",
+                          "arrows": "#1d1d1f", "cursor": "#0a3380" },
+                more: { "background": "#ffffff", "board": "#86868b",
+                        "spaces": "#86868b", "odd-tiles": "#ffffff",
+                        "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                        "flash": "#6e6e73", "flash-alternate": "#242426",
+                        "arrows": "#000000", "cursor": "#001a4d" }
+            },
+            dark: {
+                normal: { "background": "#1c1c1e", "board": "#6e6e73",
+                          "spaces": "#6e6e73", "odd-tiles": "#1c1c1e",
+                          "even-tiles": "#1c1c1e", "tile-numbers": "#f2f2f7",
+                          "flash": "#c7c7cc", "flash-alternate": "#6c6c70",
+                          "arrows": "#f2f2f7", "cursor": "#9ecfff" },
+                more: { "background": "#0f0f10", "board": "#6c6c70",
+                        "spaces": "#6c6c70", "odd-tiles": "#0f0f10",
+                        "even-tiles": "#0f0f10", "tile-numbers": "#ffffff",
+                        "flash": "#f2f2f7", "flash-alternate": "#7c7c80",
+                        "arrows": "#ffffff", "cursor": "#e6f2ff" }
+            }
+        },
+        "high-contrast": {
+            light: {
+                normal: { "background": "#ffffff", "board": "#000000",
+                          "spaces": "#000000", "odd-tiles": "#ffffff",
+                          "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                          "flash": "#767676", "flash-alternate": "#000000",
+                          "arrows": "#767676", "cursor": "#2f7cf6" },
+                more: { "background": "#ffffff", "board": "#000000",
+                        "spaces": "#000000", "odd-tiles": "#ffffff",
+                        "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                        "flash": "#767676", "flash-alternate": "#000000",
+                        "arrows": "#767676", "cursor": "#2f7cf6" }
+            },
+            dark: {
+                normal: { "background": "#000000", "board": "#ffffff",
+                          "spaces": "#ffffff", "odd-tiles": "#000000",
+                          "even-tiles": "#000000", "tile-numbers": "#ffffff",
+                          "flash": "#ffffff", "flash-alternate": "#767676",
+                          "arrows": "#767676", "cursor": "#2f7cf6" },
+                more: { "background": "#000000", "board": "#ffffff",
+                        "spaces": "#ffffff", "odd-tiles": "#000000",
+                        "even-tiles": "#000000", "tile-numbers": "#ffffff",
+                        "flash": "#ffffff", "flash-alternate": "#767676",
+                        "arrows": "#767676", "cursor": "#2f7cf6" }
+            }
+        },
+        "yellow-on-black": {
+            light: {
+                normal: { "background": "#000000", "board": "#ffff00",
+                          "spaces": "#ffff00", "odd-tiles": "#000000",
+                          "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                          "flash": "#ffff00", "flash-alternate": "#707000",
+                          "arrows": "#ffff00", "cursor": "#c000c0" },
+                more: { "background": "#000000", "board": "#ffff00",
+                        "spaces": "#ffff00", "odd-tiles": "#000000",
+                        "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                        "flash": "#ffff00", "flash-alternate": "#707000",
+                        "arrows": "#ffff00", "cursor": "#c000c0" }
+            },
+            dark: {
+                normal: { "background": "#000000", "board": "#ffff00",
+                          "spaces": "#ffff00", "odd-tiles": "#000000",
+                          "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                          "flash": "#ffff00", "flash-alternate": "#707000",
+                          "arrows": "#ffff00", "cursor": "#c000c0" },
+                more: { "background": "#000000", "board": "#ffff00",
+                        "spaces": "#ffff00", "odd-tiles": "#000000",
+                        "even-tiles": "#000000", "tile-numbers": "#ffff00",
+                        "flash": "#ffff00", "flash-alternate": "#707000",
+                        "arrows": "#ffff00", "cursor": "#c000c0" }
+            }
+        },
+        "colour-blind-safe": {
+            light: {
+                normal: { "background": "#f5f5f7", "board": "#8a8a8f",
+                          "spaces": "#8a8a8f", "odd-tiles": "#f5f5f7",
+                          "even-tiles": "#f5f5f7", "tile-numbers": "#1d1d1f",
+                          "flash": "#86868b", "flash-alternate": "#3a3a3c",
+                          "arrows": "#1d1d1f", "cursor": "#0a3380" },
+                more: { "background": "#ffffff", "board": "#86868b",
+                        "spaces": "#86868b", "odd-tiles": "#ffffff",
+                        "even-tiles": "#ffffff", "tile-numbers": "#000000",
+                        "flash": "#6e6e73", "flash-alternate": "#242426",
+                        "arrows": "#000000", "cursor": "#001a4d" }
+            },
+            dark: {
+                normal: { "background": "#1c1c1e", "board": "#6e6e73",
+                          "spaces": "#6e6e73", "odd-tiles": "#1c1c1e",
+                          "even-tiles": "#1c1c1e", "tile-numbers": "#f2f2f7",
+                          "flash": "#c7c7cc", "flash-alternate": "#6c6c70",
+                          "arrows": "#f2f2f7", "cursor": "#9ecfff" },
+                more: { "background": "#0f0f10", "board": "#6c6c70",
+                        "spaces": "#6c6c70", "odd-tiles": "#0f0f10",
+                        "even-tiles": "#0f0f10", "tile-numbers": "#ffffff",
+                        "flash": "#f2f2f7", "flash-alternate": "#7c7c80",
+                        "arrows": "#ffffff", "cursor": "#e6f2ff" }
             }
         }
     }
