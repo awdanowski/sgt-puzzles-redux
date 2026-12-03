@@ -857,43 +857,56 @@ static void game_free_drawstate(drawing *dr, game_drawstate *ds)
     sfree(ds);
 }
 
-static void draw_tile(drawing *dr, game_drawstate *ds,
-                      const game_state *state, int x, int y,
-                      int tile, int flash_colour)
+/*
+ * Sixteen's own drawing of each board element, used when the front
+ * end doesn't draw it with draw_element().
+ */
+static void sixteen_default_board(drawing *dr, game_drawstate *ds,
+                                  const game_state *state)
 {
-    if (tile == 0) {
-        draw_rect(dr, x, y, TILE_SIZE, TILE_SIZE,
-                  flash_colour);
-    } else {
-        int coords[6];
-        char str[40];
+    int coords[10];
 
-        coords[0] = x + TILE_SIZE - 1;
-        coords[1] = y + TILE_SIZE - 1;
-        coords[2] = x + TILE_SIZE - 1;
-        coords[3] = y;
-        coords[4] = x;
-        coords[5] = y + TILE_SIZE - 1;
-        draw_polygon(dr, coords, 3, COL_LOWLIGHT, COL_LOWLIGHT);
+    coords[0] = COORD(state->w) + HIGHLIGHT_WIDTH - 1;
+    coords[1] = COORD(state->h) + HIGHLIGHT_WIDTH - 1;
+    coords[2] = COORD(state->w) + HIGHLIGHT_WIDTH - 1;
+    coords[3] = COORD(0) - HIGHLIGHT_WIDTH;
+    coords[4] = coords[2] - TILE_SIZE;
+    coords[5] = coords[3] + TILE_SIZE;
+    coords[8] = COORD(0) - HIGHLIGHT_WIDTH;
+    coords[9] = COORD(state->h) + HIGHLIGHT_WIDTH - 1;
+    coords[6] = coords[8] + TILE_SIZE;
+    coords[7] = coords[9] - TILE_SIZE;
+    draw_polygon(dr, coords, 5, COL_HIGHLIGHT, COL_HIGHLIGHT);
 
-        coords[0] = x;
-        coords[1] = y;
-        draw_polygon(dr, coords, 3, COL_HIGHLIGHT, COL_HIGHLIGHT);
-
-        draw_rect(dr, x + HIGHLIGHT_WIDTH, y + HIGHLIGHT_WIDTH,
-                  TILE_SIZE - 2*HIGHLIGHT_WIDTH, TILE_SIZE - 2*HIGHLIGHT_WIDTH,
-                  flash_colour);
-
-        sprintf(str, "%d", tile);
-        draw_text(dr, x + TILE_SIZE/2, y + TILE_SIZE/2,
-                  FONT_VARIABLE, TILE_SIZE/3, ALIGN_VCENTRE | ALIGN_HCENTRE,
-                  COL_TEXT, str);
-    }
-    draw_update(dr, x, y, TILE_SIZE, TILE_SIZE);
+    coords[1] = COORD(0) - HIGHLIGHT_WIDTH;
+    coords[0] = COORD(0) - HIGHLIGHT_WIDTH;
+    draw_polygon(dr, coords, 5, COL_LOWLIGHT, COL_LOWLIGHT);
 }
 
-static void draw_arrow(drawing *dr, game_drawstate *ds,
-                       int x, int y, int xdx, int xdy, bool cur)
+static void sixteen_default_tile(drawing *dr, game_drawstate *ds,
+                                 int x, int y, int flash_colour)
+{
+    int coords[6];
+
+    coords[0] = x + TILE_SIZE - 1;
+    coords[1] = y + TILE_SIZE - 1;
+    coords[2] = x + TILE_SIZE - 1;
+    coords[3] = y;
+    coords[4] = x;
+    coords[5] = y + TILE_SIZE - 1;
+    draw_polygon(dr, coords, 3, COL_LOWLIGHT, COL_LOWLIGHT);
+
+    coords[0] = x;
+    coords[1] = y;
+    draw_polygon(dr, coords, 3, COL_HIGHLIGHT, COL_HIGHLIGHT);
+
+    draw_rect(dr, x + HIGHLIGHT_WIDTH, y + HIGHLIGHT_WIDTH,
+              TILE_SIZE - 2*HIGHLIGHT_WIDTH, TILE_SIZE - 2*HIGHLIGHT_WIDTH,
+              flash_colour);
+}
+
+static void sixteen_default_arrow(drawing *dr, game_drawstate *ds,
+                                  int x, int y, int xdx, int xdy, bool cur)
 {
     int coords[14];
     int ydy = -xdx, ydx = xdy;
@@ -913,19 +926,112 @@ static void draw_arrow(drawing *dr, game_drawstate *ds,
     draw_polygon(dr, coords, 7, cur ? COL_HIGHLIGHT : COL_LOWLIGHT, COL_TEXT);
 }
 
+/*
+ * A tile, lit for a completion flash in flash_colour, and shaded for
+ * the keyboard cursor when cur is set.
+ */
+static void draw_tile(drawing *dr, game_drawstate *ds,
+                      const game_state *state, int x, int y,
+                      int tile, int flash_colour, bool cur)
+{
+    if (tile == 0) {
+        draw_rect(dr, x, y, TILE_SIZE, TILE_SIZE,
+                  flash_colour);
+    } else {
+        unsigned int flags = (flash_colour == COL_HIGHLIGHT ? ELEMENT_FLASH :
+                              flash_colour == COL_LOWLIGHT ? ELEMENT_FLASH_ALT :
+                              0) | (cur ? ELEMENT_CURSOR : 0);
+        char str[40];
+
+        sprintf(str, "%d", tile);
+        if (!draw_element(dr, ELEMENT_TILE, flags, tile, str,
+                          x, y, TILE_SIZE, TILE_SIZE, flash_colour)) {
+            sixteen_default_tile(dr, ds, x, y,
+                                 cur ? COL_LOWLIGHT : flash_colour);
+            draw_text(dr, x + TILE_SIZE/2, y + TILE_SIZE/2,
+                      FONT_VARIABLE, TILE_SIZE/3, ALIGN_VCENTRE | ALIGN_HCENTRE,
+                      COL_TEXT, str);
+        }
+    }
+    draw_update(dr, x, y, TILE_SIZE, TILE_SIZE);
+}
+
+/*
+ * The element of the arrow in the square at (cx, cy), which is outside
+ * the grid: cx runs from -1 to w and cy from -1 to h, as the keyboard
+ * cursor does. Its rectangle is that square less the frame on the side
+ * facing the grid, and its id is the square's index in the (h+2) x
+ * (w+2) grid of squares the arrows ring.
+ */
+static void arrow_element(game_drawstate *ds, int cx, int cy,
+                          int *x, int *y, int *w, int *h, int *id)
+{
+    *x = COORD(cx), *y = COORD(cy), *w = TILE_SIZE, *h = TILE_SIZE;
+
+    if (cx == -1)
+        *w -= HIGHLIGHT_WIDTH;
+    else if (cx == ds->w)
+        *x += HIGHLIGHT_WIDTH, *w -= HIGHLIGHT_WIDTH;
+    else if (cy == -1)
+        *h -= HIGHLIGHT_WIDTH;
+    else
+        *y += HIGHLIGHT_WIDTH, *h -= HIGHLIGHT_WIDTH;
+    *id = (cy + 1) * (ds->w + 2) + (cx + 1);
+}
+
+static void draw_arrow(drawing *dr, game_drawstate *ds,
+                       int cx, int cy, bool cur)
+{
+    int x, y, w, h, id;
+
+    arrow_element(ds, cx, cy, &x, &y, &w, &h, &id);
+    if (draw_element(dr, ELEMENT_ARROW, cur ? ELEMENT_CURSOR : 0, id, NULL,
+                     x, y, w, h, COL_BACKGROUND))
+        return;
+
+    if (cx == -1) /* LH column. */
+        sixteen_default_arrow(dr, ds, COORD(0), COORD(cy+1), 0, -1, cur);
+    else if (cx == ds->w) /* RH column */
+        sixteen_default_arrow(dr, ds, COORD(ds->w), COORD(cy), 0, +1, cur);
+    else if (cy == -1) /* Top row */
+        sixteen_default_arrow(dr, ds, COORD(cx), COORD(0), +1, 0, cur);
+    else /* Bottom row */
+        sixteen_default_arrow(dr, ds, COORD(cx+1), COORD(ds->h), -1, 0, cur);
+}
+
+/*
+ * A sliding line's wrapping tile is drawn one tile beyond the grid on
+ * its first frame, where the clip hides it. Its element covers the
+ * arrow there, which then no longer exists for the front end, so the
+ * arrow is sent again. Nothing was drawn over the arrow, so this is
+ * only for the front end: when it declines, we draw nothing.
+ */
+static void resend_covered_arrow(drawing *dr, game_drawstate *ds,
+                                 int tx, int ty, int cur_x, int cur_y)
+{
+    int cx = FROMCOORD(tx + TILE_SIZE/2), cy = FROMCOORD(ty + TILE_SIZE/2);
+    bool outside_x = (cx == -1 || cx == ds->w);
+    bool outside_y = (cy == -1 || cy == ds->h);
+    int x, y, w, h, id;
+
+    if (outside_x == outside_y)
+        return; /* in the grid, or a corner, where there's no arrow */
+    if (cx < -1 || cx > ds->w || cy < -1 || cy > ds->h)
+        return;
+    arrow_element(ds, cx, cy, &x, &y, &w, &h, &id);
+    if (tx <= x && ty <= y && x + w <= tx + TILE_SIZE && y + h <= ty + TILE_SIZE)
+        draw_element(dr, ELEMENT_ARROW,
+                     cx == cur_x && cy == cur_y ? ELEMENT_CURSOR : 0, id, NULL,
+                     x, y, w, h, COL_BACKGROUND);
+}
+
 static void draw_arrow_for_cursor(drawing *dr, game_drawstate *ds,
                                   int cur_x, int cur_y, bool cur)
 {
     if (cur_x == -1 && cur_y == -1)
         return; /* 'no cursur here */
-    else if (cur_x == -1) /* LH column. */
-        draw_arrow(dr, ds, COORD(0), COORD(cur_y+1), 0, -1, cur);
-    else if (cur_x == ds->w) /* RH column */
-        draw_arrow(dr, ds, COORD(ds->w), COORD(cur_y), 0, +1, cur);
-    else if (cur_y == -1) /* Top row */
-        draw_arrow(dr, ds, COORD(cur_x), COORD(0), +1, 0, cur);
-    else if (cur_y == ds->h) /* Bottom row */
-        draw_arrow(dr, ds, COORD(cur_x+1), COORD(ds->h), -1, 0, cur);
+    else if (cur_x == -1 || cur_x == ds->w || cur_y == -1 || cur_y == ds->h)
+        draw_arrow(dr, ds, cur_x, cur_y, cur);
     else
         return;
 
@@ -948,37 +1054,26 @@ static void game_redraw(drawing *dr, game_drawstate *ds,
         bgcolour = COL_BACKGROUND;
 
     if (!ds->started) {
-        int coords[10];
-
         /*
          * Recessed area containing the whole puzzle.
          */
-        coords[0] = COORD(state->w) + HIGHLIGHT_WIDTH - 1;
-        coords[1] = COORD(state->h) + HIGHLIGHT_WIDTH - 1;
-        coords[2] = COORD(state->w) + HIGHLIGHT_WIDTH - 1;
-        coords[3] = COORD(0) - HIGHLIGHT_WIDTH;
-        coords[4] = coords[2] - TILE_SIZE;
-        coords[5] = coords[3] + TILE_SIZE;
-        coords[8] = COORD(0) - HIGHLIGHT_WIDTH;
-        coords[9] = COORD(state->h) + HIGHLIGHT_WIDTH - 1;
-        coords[6] = coords[8] + TILE_SIZE;
-        coords[7] = coords[9] - TILE_SIZE;
-        draw_polygon(dr, coords, 5, COL_HIGHLIGHT, COL_HIGHLIGHT);
-
-        coords[1] = COORD(0) - HIGHLIGHT_WIDTH;
-        coords[0] = COORD(0) - HIGHLIGHT_WIDTH;
-        draw_polygon(dr, coords, 5, COL_LOWLIGHT, COL_LOWLIGHT);
+        if (!draw_element(dr, ELEMENT_BOARD, 0, 0, NULL,
+                          COORD(0) - HIGHLIGHT_WIDTH, COORD(0) - HIGHLIGHT_WIDTH,
+                          state->w * TILE_SIZE + 2*HIGHLIGHT_WIDTH,
+                          state->h * TILE_SIZE + 2*HIGHLIGHT_WIDTH,
+                          COL_BACKGROUND))
+            sixteen_default_board(dr, ds, state);
 
         /*
          * Arrows for making moves.
          */
         for (i = 0; i < state->w; i++) {
-            draw_arrow(dr, ds, COORD(i), COORD(0), +1, 0, false);
-            draw_arrow(dr, ds, COORD(i+1), COORD(state->h), -1, 0, false);
+            draw_arrow(dr, ds, i, -1, false);
+            draw_arrow(dr, ds, i, state->h, false);
         }
         for (i = 0; i < state->h; i++) {
-            draw_arrow(dr, ds, COORD(state->w), COORD(i), 0, +1, false);
-            draw_arrow(dr, ds, COORD(0), COORD(i+1), 0, -1, false);
+            draw_arrow(dr, ds, state->w, i, false);
+            draw_arrow(dr, ds, -1, i, false);
         }
 
         ds->started = true;
@@ -1091,12 +1186,13 @@ static void game_redraw(drawing *dr, game_drawstate *ds,
 		x2 = y2 = -1;
 	    }
 
-	    draw_tile(dr, ds, state, x, y, t,
-		      (x2 == -1 && TILE_CURSOR(i, state, cur_x, cur_y)) ?
-                      COL_LOWLIGHT : bgcolour);
+	    draw_tile(dr, ds, state, x, y, t, bgcolour,
+		      x2 == -1 && TILE_CURSOR(i, state, cur_x, cur_y));
 
-	    if (x2 != -1 || y2 != -1)
-		draw_tile(dr, ds, state, x2, y2, t, bgcolour);
+	    if (x2 != -1 || y2 != -1) {
+		draw_tile(dr, ds, state, x2, y2, t, bgcolour, false);
+		resend_covered_arrow(dr, ds, x2, y2, cur_x, cur_y);
+	    }
 	}
 	ds->tiles[i] = t0;
     }
