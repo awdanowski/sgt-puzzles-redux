@@ -244,7 +244,17 @@ function canvas_mouse_coords(event, element) {
 // draw_element() (see devel.but), such as its tiles, kept here so that
 // the page can present the board to assistive technology. A puzzle
 // that doesn't call draw_element() leaves all of this unused.
-var element_kinds = { 1: "board", 2: "space", 3: "tile" };
+var element_kinds = { 1: "board", 2: "space", 3: "tile", 4: "arrow",
+                      5: "pivot" };
+// Which way an element with ELEMENT_ORIENTED points, by its two
+// direction bits (ELEMENT_DIR_MASK in puzzles.h).
+var element_directions = ["up", "right", "down", "left"];
+
+// The direction an element's flags say it points, or null if they
+// don't have ELEMENT_ORIENTED.
+function element_orientation(flags) {
+    return (flags & 8) ? element_directions[(flags >> 4) & 3] : null;
+}
 var board_elements = {
     // The puzzle, from js_puzzle_info(): { name, can_solve,
     // one_key_shortcuts }.
@@ -254,6 +264,8 @@ var board_elements = {
     // rest in reading order. Each element is { kind, id, label, rect,
     // page }: rect is in the puzzle's drawing coordinates, and page is
     // the same rectangle in page coordinates, where the canvas is now.
+    // An element that shows which way up it is also has orientation:
+    // "up", "right", "down" or "left".
     published: null,
     // The game's status (positive once solved) at that redraw.
     status: 0,
@@ -277,11 +289,14 @@ function rect_contains(outer, inner) {
 // Apply one draw_element() call by devel.but's identity rules: kind
 // and id identify an element, a board starts a new board, the latest
 // call for an element wins, and a covered element is gone.
-function board_element_record(kind, id, label, x, y, w, h) {
+function board_element_record(kind, flags, id, label, x, y, w, h) {
     if (board_overlay === null)
         board_overlay_create();
     var element = { kind: element_kinds[kind] || kind, id: id,
                     label: label, rect: { x: x, y: y, w: w, h: h } };
+    var orientation = element_orientation(flags);
+    if (orientation !== null)
+        element.orientation = orientation;
     var same = function(r) {
         return r.element.kind === element.kind && r.element.id === id;
     };
@@ -334,8 +349,10 @@ function board_elements_end_draw(at_rest, status) {
     board_elements.published = sorted.map(function(r) {
         var e = r.element;
         var rect = { x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h };
-        return Object.defineProperty(
-            { kind: e.kind, id: e.id, label: e.label, rect: rect }, "page",
+        var published = { kind: e.kind, id: e.id, label: e.label, rect: rect };
+        if (e.orientation)
+            published.orientation = e.orientation;
+        return Object.defineProperty(published, "page",
             { enumerable: true,
               get: function() { return canvas_page_rect(rect); } });
     });
@@ -356,11 +373,25 @@ function board_elements_end_draw(at_rest, status) {
 // Pointer events pass through to the canvas, and the canvas stays the
 // only Tab stop. It's created on the first board element, so a puzzle
 // that sends none leaves the page as it was.
+//
+// A board with Arrows has them round its squares: the table is then
+// (h+2) by (w+2), with the Arrows in the outer ring and its four
+// corners empty, so that moving left from a row's first square reaches
+// that row's left Arrow. A board with Pivots has them in a second
+// table, "Rotations", after the board's, each cell holding two
+// buttons, one turning its block each way. Arrows and Pivots are
+// placed by their ids, and worded from their places.
 var board_overlay = null;
 
-// Called from initPuzzle with a function pressing the left button at a
-// point in the puzzle's drawing coordinates, through the mouse path.
+// Called from initPuzzle with a function pressing a button (0 for
+// left, 2 for right) at a point in the puzzle's drawing coordinates,
+// through the mouse path.
 var board_square_press = null;
+
+// The puzzles, by name, whose tiles a press on the accessible board
+// doesn't click, because a click there could do something other than
+// move that tile: it only says the tile can't move.
+var board_tile_presses_send_nothing = [];
 
 function board_overlay_create() {
     var parent = onscreen_canvas.parentNode;
@@ -376,7 +407,8 @@ function board_overlay_create() {
     parent.insertBefore(hint, table.nextSibling);
     onscreen_canvas.setAttribute("aria-describedby", hint.id);
 
-    board_overlay = { table: table, hint: hint, row_elements: [] };
+    board_overlay = { table: table, hint: hint, row_elements: [],
+                      rotations: null };
     board_announce_create();
     board_overlay_name();
     window.addEventListener("resize", board_overlay_fit);
@@ -395,7 +427,7 @@ function board_overlay_name() {
                 " by " + board_overlay.rows);
 }
 
-// Lay the table over the canvas's box. Its rows and cells are placed
+// Lay the tables over the canvas's box. Their rows and cells are placed
 // in percentages of it, so they follow. The size is the one
 // js_canvas_set_size gives the canvas, which holds even while the
 // puzzle is still hidden; the position is measured, so it's measured
@@ -403,20 +435,41 @@ function board_overlay_name() {
 function board_overlay_fit() {
     if (board_overlay === null)
         return;
-    var style = board_overlay.table.style;
     var dpr = window.devicePixelRatio || 1;
-    style.left = onscreen_canvas.offsetLeft + "px";
-    style.top = onscreen_canvas.offsetTop + "px";
-    style.width = onscreen_canvas.width / dpr + "px";
-    style.height = onscreen_canvas.height / dpr + "px";
+    [board_overlay.table, board_overlay.rotations && board_overlay.rotations.table]
+        .forEach(function(table) {
+            if (!table)
+                return;
+            var style = table.style;
+            style.left = onscreen_canvas.offsetLeft + "px";
+            style.top = onscreen_canvas.offsetTop + "px";
+            style.width = onscreen_canvas.width / dpr + "px";
+            style.height = onscreen_canvas.height / dpr + "px";
+        });
 }
 
+// Whether a press on this puzzle's tiles sends nothing.
+function board_tile_press_sends_nothing() {
+    var puzzle = board_elements.puzzle;
+    return puzzle !== null &&
+        board_tile_presses_send_nothing.indexOf(puzzle.name) >= 0;
+}
+
+// A press on a button of the accessible board: a left click at the
+// centre of its element (or a right click, for a Rotations button
+// turning clockwise), unless it's a tile of a puzzle whose tile presses
+// send nothing, which only says the tile can't move.
 function board_square_click(event) {
-    var rect = this.board_rect;
+    var rect = this.board_rect, element = this.board_element;
+    if (element && element.kind === "tile" &&
+        board_tile_press_sends_nothing()) {
+        board_announce(board_spoken_label(element) + " can't move");
+        return;
+    }
     if (board_square_press !== null && rect)
         board_square_press(Math.floor(rect.x + rect.w / 2),
                            Math.floor(rect.y + rect.h / 2),
-                           this.board_element);
+                           element, this.board_button || 0);
 }
 
 function rect_intersects(a, b) {
@@ -431,62 +484,176 @@ function board_spoken_label(element) {
         element.label !== null ? element.label : "Tile";
 }
 
+// How a square is said in the board's table: an oriented tile with its
+// direction after a comma, up included: "7, pointing up".
+function board_table_label(element) {
+    var spoken = board_spoken_label(element);
+    return element.orientation ? spoken + ", pointing " + element.orientation :
+        spoken;
+}
+
+// How a square is said in an announcement: an oriented tile not
+// pointing up with " pointing <direction>", and no comma, so that
+// commas only separate tiles: "7 pointing left".
+function board_announced_label(element) {
+    var spoken = board_spoken_label(element);
+    return element.orientation && element.orientation !== "up" ?
+        spoken + " pointing " + element.orientation : spoken;
+}
+
 // Where each space and tile of a published model sits on the board,
 // by row and column counting from 1, in reading order. Each distinct
 // left edge on the board is a column, and each distinct top edge a
 // row, so this needs no puzzle's rules.
+//
+// Arrows join them in cells, in the ring round them, from their ids:
+// an Arrow's id is its cell in the (h+2) by (w+2) table,
+// (y+1)*(w+2) + (x+1), with x from -1 to w and y from -1 to h, so row 0
+// is above the squares and column 0 to their left. Pivots are in
+// rotations instead, from their ids, y*(w-n+1) + x, their cells in a
+// table as many columns wide as there are Pivot centres across. n,
+// the block size, is the rows less the Pivot rows, plus 1.
 function board_layout(published) {
-    var board = published[0].kind === "board" ? published[0].rect : null;
+    var board = published.length > 0 && published[0].kind === "board" ?
+        published[0].rect : null;
     var pieces = published.filter(function(e) {
         return (e.kind === "space" || e.kind === "tile") &&
             (board === null || rect_intersects(board, e.rect));
     });
-    var edges = function(axis) {
+    var distinct = function(values) {
         var seen = [];
-        pieces.forEach(function(e) {
-            if (seen.indexOf(e.rect[axis]) < 0) seen.push(e.rect[axis]);
+        values.forEach(function(v) {
+            if (seen.indexOf(v) < 0) seen.push(v);
         });
         return seen.sort(function(a, b) { return a - b; });
     };
-    var lefts = edges("x"), tops = edges("y");
-    var cells = pieces.map(function(e) {
+    var lefts = distinct(pieces.map(function(e) { return e.rect.x; }));
+    var tops = distinct(pieces.map(function(e) { return e.rect.y; }));
+    var columns = lefts.length, rows = tops.length;
+    var by_place = function(a, b) {
+        return a.row !== b.row ? a.row - b.row : a.column - b.column;
+    };
+    var squares = pieces.map(function(e) {
         return { element: e, row: tops.indexOf(e.rect.y) + 1,
                  column: lefts.indexOf(e.rect.x) + 1 };
-    });
-    cells.sort(function(a, b) {
-        return a.row !== b.row ? a.row - b.row : a.column - b.column;
-    });
-    return { columns: lefts.length, rows: tops.length, cells: cells };
+    }).sort(by_place);
+
+    var cells = squares.slice(), ring = false;
+    if (columns > 0) {
+        published.forEach(function(e) {
+            if (e.kind !== "arrow")
+                return;
+            var row = Math.floor(e.id / (columns + 2));
+            var column = e.id % (columns + 2);
+            var top_or_bottom = row === 0 || row === rows + 1;
+            var side = column === 0 || column === columns + 1;
+            if (e.id >= 0 && row <= rows + 1 && (top_or_bottom || side) &&
+                !(top_or_bottom && side)) {
+                cells.push({ element: e, row: row, column: column });
+                ring = true;
+            }
+        });
+        cells.sort(by_place);
+    }
+
+    var pivots = published.filter(function(e) { return e.kind === "pivot"; });
+    var pivot_columns = distinct(pivots.map(function(e) {
+        return e.rect.x + e.rect.w / 2;
+    })).length;
+    var rotations = [], block_size = null;
+    if (pivot_columns > 0 && rows > 0) {
+        var last = Math.max.apply(null, pivots.map(function(e) { return e.id; }));
+        block_size = rows - (Math.floor(last / pivot_columns) + 1) + 1;
+        rotations = pivots.map(function(e) {
+            return { element: e, row: Math.floor(e.id / pivot_columns) + 1,
+                     column: e.id % pivot_columns + 1 };
+        }).sort(by_place);
+    }
+    return { columns: columns, rows: rows, cells: cells, squares: squares,
+             ring: ring, rotations: rotations, block_size: block_size };
 }
 
-// Bring the table up to date with a newly published model.
-function board_overlay_update(published) {
-    if (board_overlay === null || published[0].kind !== "board")
-        return;
-    var width = onscreen_canvas.width / fe_scale;
-    var height = onscreen_canvas.height / fe_scale;
-    var table = board_overlay.table, rows = board_overlay.row_elements;
-    var layout = board_layout(published);
-    var squares = layout.cells, by_row = [], i;
+// How a cell of the board's table is said: "7, row 2, column 3",
+// "7, pointing left, row 2, column 3", "Empty, row 4, column 4", or an
+// Arrow's "Row 2, left", "Column 3, down".
+function board_cell_wording(layout, cell) {
+    if (cell.element.kind === "arrow") {
+        if (cell.row === 0)
+            return "Column " + cell.column + ", up";
+        if (cell.row === layout.rows + 1)
+            return "Column " + cell.column + ", down";
+        if (cell.column === 0)
+            return "Row " + cell.row + ", left";
+        return "Row " + cell.row + ", right";
+    }
+    return board_table_label(cell.element) + ", row " + cell.row +
+        ", column " + cell.column;
+}
 
-    // The squares of each row, in reading order. Each row has at least
-    // one, since a row is a top edge of a square.
+// How a Pivot is said: "Rows 1 to 2, columns 3 to 4", from its place
+// in the Rotations table.
+function board_pivot_wording(layout, cell) {
+    var n = layout.block_size;
+    return "Rows " + cell.row + " to " + (cell.row + n - 1) + ", columns " +
+        cell.column + " to " + (cell.column + n - 1);
+}
+
+// The table's rows: each row's cells, in reading order. With a ring of
+// Arrows, every row has a cell for every column, and the corners, or
+// any place with nothing in it, are null. Without, each row has a cell
+// for each of its squares.
+function board_table_rows(layout) {
+    var grid = [], i, r, c;
+    if (layout.ring) {
+        var at = {};
+        layout.cells.forEach(function(cell) {
+            at[cell.row + "," + cell.column] = cell;
+        });
+        for (r = 0; r <= layout.rows + 1; r++) {
+            var row = [];
+            for (c = 0; c <= layout.columns + 1; c++)
+                row.push(at[r + "," + c] || null);
+            grid.push(row);
+        }
+        return grid;
+    }
     for (i = 0; i < layout.rows; i++)
-        by_row.push([]);
-    for (i = 0; i < squares.length; i++)
-        by_row[squares[i].row - 1].push(squares[i]);
+        grid.push([]);
+    for (i = 0; i < layout.cells.length; i++)
+        grid[layout.cells[i].row - 1].push(layout.cells[i]);
+    return grid;
+}
 
-    while (rows.length < by_row.length) {
+// Make `table` have as many rows as `count`, each a role="row".
+function board_table_resize(table, rows, count) {
+    while (rows.length < count) {
         var row = document.createElement("div");
         row.setAttribute("role", "row");
         table.appendChild(row);
         rows.push(row);
     }
-    while (rows.length > by_row.length)
+    while (rows.length > count)
         table.removeChild(rows.pop());
+}
 
-    for (i = 0; i < by_row.length; i++)
-        board_overlay_fill_row(rows[i], by_row[i], width, height);
+// Bring the tables up to date with a newly published model.
+function board_overlay_update(published) {
+    if (board_overlay === null || published[0].kind !== "board")
+        return;
+    var width = onscreen_canvas.width / fe_scale;
+    var height = onscreen_canvas.height / fe_scale;
+    var layout = board_layout(published);
+    var grid = board_table_rows(layout), i;
+
+    board_table_resize(board_overlay.table, board_overlay.row_elements,
+                       grid.length);
+    for (i = 0; i < grid.length; i++)
+        board_overlay_fill_row(board_overlay.row_elements[i], grid[i],
+                               width, height, function(cell) {
+                                   return [{ label: board_cell_wording(layout, cell),
+                                             button: 0 }];
+                               });
+    board_rotations_update(layout, width, height);
 
     board_overlay.columns = layout.columns;
     board_overlay.rows = layout.rows;
@@ -494,42 +661,102 @@ function board_overlay_update(published) {
     board_overlay_fit();
 }
 
-// Bring one row up to date with its squares. The row spans the table's
-// width and its squares' height, and each cell sits over its square
-// within the row. Each cell holds its square's button, which fills it.
-function board_overlay_fill_row(row, squares, width, height) {
-    var top = squares[0].element.rect.y, bottom = top, i;
-    for (i = 0; i < squares.length; i++) {
-        var r = squares[i].element.rect;
-        top = Math.min(top, r.y);
-        bottom = Math.max(bottom, r.y + r.h);
+// Bring the Rotations table up to date: created when the board first
+// has Pivots, and taken away when it has none. Each cell holds two
+// buttons, the left half of the Pivot turning its block anticlockwise
+// (a left click) and the right half clockwise (a right click).
+function board_rotations_update(layout, width, height) {
+    var rotations = board_overlay.rotations;
+    if (layout.rotations.length === 0) {
+        if (rotations !== null) {
+            rotations.table.parentNode.removeChild(rotations.table);
+            board_overlay.rotations = null;
+        }
+        return;
     }
+    if (rotations === null) {
+        var table = document.createElement("div");
+        table.id = "puzzlerotations";
+        table.setAttribute("role", "table");
+        table.setAttribute("aria-label", "Rotations");
+        board_overlay.table.parentNode.insertBefore(
+            table, board_overlay.table.nextSibling);
+        rotations = board_overlay.rotations = { table: table, row_elements: [] };
+    }
+    var grid = [];
+    layout.rotations.forEach(function(cell) {
+        if (grid.length < cell.row)
+            grid.push([]);
+        grid[grid.length - 1].push(cell);
+    });
+    board_table_resize(rotations.table, rotations.row_elements, grid.length);
+    for (var i = 0; i < grid.length; i++)
+        board_overlay_fill_row(rotations.row_elements[i], grid[i],
+                               width, height, function(cell) {
+                                   var said = board_pivot_wording(layout, cell);
+                                   return [{ label: said + ", anticlockwise", button: 0 },
+                                           { label: said + ", clockwise", button: 2 }];
+                               });
+}
+
+// Bring one row up to date with its cells, each a layout cell or null
+// for an empty one. The row spans the table's width and its cells'
+// height, and each cell sits over its element within the row. Each
+// cell holds the buttons buttons(cell) describes, as { label, button },
+// side by side and together filling it; an empty cell holds none.
+function board_overlay_fill_row(row, cells, width, height, buttons) {
+    var top = null, bottom = null, i;
+    for (i = 0; i < cells.length; i++) {
+        if (cells[i] === null)
+            continue;
+        var r = cells[i].element.rect;
+        top = top === null ? r.y : Math.min(top, r.y);
+        bottom = bottom === null ? r.y + r.h : Math.max(bottom, r.y + r.h);
+    }
+    if (top === null)
+        top = bottom = 0;
     var span = bottom - top || 1;
     row.style.top = top / height * 100 + "%";
     row.style.height = span / height * 100 + "%";
 
-    while (row.childNodes.length < squares.length) {
+    while (row.childNodes.length < cells.length) {
         var cell = document.createElement("div");
         cell.setAttribute("role", "cell");
-        var button = document.createElement("button");
-        button.type = "button";
-        button.setAttribute("tabindex", "-1");
-        button.onclick = board_square_click;
-        cell.appendChild(button);
         row.appendChild(cell);
     }
-    while (row.childNodes.length > squares.length)
+    while (row.childNodes.length > cells.length)
         row.removeChild(row.lastChild);
 
-    for (i = 0; i < squares.length; i++) {
-        var square = squares[i], rect = square.element.rect;
-        var label = board_spoken_label(square.element) +
-            ", row " + square.row + ", column " + square.column;
-        var c = row.childNodes[i], b = c.firstChild;
-        b.board_rect = rect;
-        b.board_element = square.element;
-        if (b.getAttribute("aria-label") !== label)
-            b.setAttribute("aria-label", label);
+    for (i = 0; i < cells.length; i++) {
+        var c = row.childNodes[i];
+        var wanted = cells[i] === null ? [] : buttons(cells[i]);
+        while (c.childNodes.length < wanted.length) {
+            var button = document.createElement("button");
+            button.type = "button";
+            button.setAttribute("tabindex", "-1");
+            button.onclick = board_square_click;
+            c.appendChild(button);
+        }
+        while (c.childNodes.length > wanted.length)
+            c.removeChild(c.lastChild);
+        if (cells[i] === null) {
+            c.style.left = c.style.top = "0";
+            c.style.width = c.style.height = "0";
+            continue;
+        }
+        var element = cells[i].element, rect = element.rect;
+        for (var j = 0; j < wanted.length; j++) {
+            var b = c.childNodes[j];
+            b.board_rect = rect;
+            b.board_element = element;
+            b.board_button = wanted[j].button;
+            if (b.getAttribute("aria-label") !== wanted[j].label)
+                b.setAttribute("aria-label", wanted[j].label);
+            if (wanted.length > 1) {
+                b.style.left = j / wanted.length * 100 + "%";
+                b.style.width = 100 / wanted.length + "%";
+            }
+        }
         c.style.left = rect.x / width * 100 + "%";
         c.style.width = rect.w / width * 100 + "%";
         c.style.top = (rect.y - top) / span * 100 + "%";
@@ -783,7 +1010,7 @@ function board_announcement(action, redid, puzzle, status, before, after,
         var wording = action === "new_game" ? "New game." :
             action === "restart" ? "Restarted." :
             action === "solve" ? "Solved by computer." : puzzle + ".";
-        var name = layout.cells.length === 0 ? puzzle + " board" :
+        var name = layout.squares.length === 0 ? puzzle + " board" :
             puzzle + " board, " + layout.columns + " by " + layout.rows;
         return board_joined([wording, name + ".", board_layout_text(layout),
                              status]);
@@ -810,20 +1037,23 @@ function board_joined(parts) {
 }
 
 // "Row 1: 1, 2, 3, 4. Row 2: ...", each square by its label and the
-// space as "Empty", in reading order. Null for an empty layout.
+// space as "Empty", in reading order: squares only, never Arrows, and
+// "Rotations after the tiles." after them when the board has Pivots.
+// Null for an empty layout.
 function board_layout_text(layout) {
     var rows = [], i;
-    for (i = 0; i < layout.cells.length; i++) {
-        var cell = layout.cells[i];
+    for (i = 0; i < layout.squares.length; i++) {
+        var cell = layout.squares[i];
         if (rows.length === 0 || rows[rows.length - 1].row !== cell.row)
             rows.push({ row: cell.row, labels: [] });
-        rows[rows.length - 1].labels.push(board_spoken_label(cell.element));
+        rows[rows.length - 1].labels.push(board_announced_label(cell.element));
     }
     if (rows.length === 0)
         return null;
-    return rows.map(function(row) {
+    return board_joined([rows.map(function(row) {
         return "Row " + row.row + ": " + row.labels.join(", ") + ".";
-    }).join(" ");
+    }).join(" "), layout.rotations.length > 0 ?
+                         "Rotations after the tiles." : null]);
 }
 
 // "5", "5 and 6", "5, 6 and 7".
@@ -833,10 +1063,160 @@ function board_list(names) {
     return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
 }
 
+// What moved between two published models: a row or column shift on a
+// board with Arrows, a block's rotation on a board with Pivots, or else
+// the tiles that moved.
+function board_moves(before, after) {
+    var has = function(kind) {
+        return after.some(function(e) { return e.kind === kind; });
+    };
+    if (has("arrow")) {
+        var shift = board_shift(before, after);
+        if (shift !== null)
+            return shift;
+    }
+    if (has("pivot"))
+        return board_rotation(before, after);
+    return board_tile_moves(before, after);
+}
+
+// The tiles of a published model, each tile's rectangle by its kind and
+// id, the first for any repeated.
+function board_tile_rects(model) {
+    var rects = {};
+    model.forEach(function(e) {
+        var key = e.kind + " " + e.id;
+        if (e.kind === "tile" && !(key in rects))
+            rects[key] = e.rect;
+    });
+    return rects;
+}
+
+// A row or column of tiles shifted, wrapping round: "Row 2 moved left.
+// 6, 7, 8, 5.", the line's labels in reading order after the move.
+// Null unless every tile that moved stayed in one row, or one column.
+// Most tiles move one step; the one that wraps moves the other way, so
+// the way is the one most moved.
+function board_shift(before, after) {
+    var old = board_tile_rects(before);
+    var key = function(e) { return e.kind + " " + e.id; };
+    var moved = after.filter(function(e) {
+        var from = old[key(e)];
+        return e.kind === "tile" && from &&
+            (from.x !== e.rect.x || from.y !== e.rect.y);
+    });
+    if (moved.length < 2)
+        return null;
+    var squares = board_layout(after).squares;
+    var cell = squares.find(function(c) { return key(c.element) === key(moved[0]); });
+    if (!cell)
+        return null;
+    var same = function(axis) {
+        var values = [];
+        moved.forEach(function(e) {
+            [e.rect[axis], old[key(e)][axis]].forEach(function(v) {
+                if (values.indexOf(v) < 0) values.push(v);
+            });
+        });
+        return values.length === 1;
+    };
+    var most = function(axis) {
+        return moved.filter(function(e) {
+            return e.rect[axis] < old[key(e)][axis];
+        }).length * 2 > moved.length;
+    };
+    var line = function(field, value) {
+        return squares.filter(function(c) { return c[field] === value; })
+            .map(function(c) { return board_announced_label(c.element); })
+            .join(", ") + ".";
+    };
+    if (same("y"))
+        return "Row " + cell.row + " moved " + (most("x") ? "left" : "right") +
+            ". " + line("row", cell.row);
+    if (same("x"))
+        return "Column " + cell.column + " moved " + (most("y") ? "up" : "down") +
+            ". " + line("column", cell.column);
+    return null;
+}
+
+// A block of tiles rotated: "Rotated anticlockwise. 2, 6, 1, 5.", the
+// block's labels in reading order after the move, each oriented tile
+// not pointing up with " pointing <direction>". A tile's id may be its
+// square's, so the move is found from what each square shows: the one
+// block, at a Pivot, whose squares hold the block before turned a
+// quarter, with every other square unchanged. Null if no square
+// changed, or no block turned.
+function board_rotation(before, after) {
+    var layout = board_layout(after), n = layout.block_size;
+    if (n === null || n < 2)
+        return null;
+    var grid = function(squares) {
+        var shows = {};
+        squares.forEach(function(c) {
+            var place = c.row + "," + c.column;
+            if (!(place in shows))
+                shows[place] = { label: c.element.label,
+                                 orientation: c.element.orientation || null };
+        });
+        return shows;
+    };
+    var old = grid(board_layout(before).squares), now = grid(layout.squares);
+    var places = Object.keys(now);
+    if (places.length !== Object.keys(old).length ||
+        !places.every(function(p) { return p in old; }))
+        return null;
+    var differs = function(a, b) {
+        return a.label !== b.label || a.orientation !== b.orientation;
+    };
+    var changed = places.filter(function(p) { return differs(old[p], now[p]); });
+    if (changed.length === 0)
+        return null;
+    // A tile's direction after a quarter turn.
+    var turned = function(orientation, clockwise) {
+        var i = element_directions.indexOf(orientation);
+        return i < 0 ? null : element_directions[(i + (clockwise ? 1 : 3)) % 4];
+    };
+    for (var k = 0; k < layout.rotations.length; k++) {
+        var pivot = layout.rotations[k], block = [], i, j;
+        for (i = 0; i < n; i++)
+            for (j = 0; j < n; j++)
+                block.push((pivot.row + i) + "," + (pivot.column + j));
+        if (!changed.every(function(p) { return block.indexOf(p) >= 0; }) ||
+            !block.every(function(p) { return p in now; }))
+            continue;
+        for (var way = 0; way < 2; way++) {
+            var clockwise = way === 1, matches = true;
+            for (i = 0; i < n && matches; i++) {
+                for (j = 0; j < n && matches; j++) {
+                    // Where the tile now at (i, j) came from.
+                    var fi = clockwise ? n - 1 - j : j;
+                    var fj = clockwise ? i : n - 1 - i;
+                    var was = old[(pivot.row + fi) + "," + (pivot.column + fj)];
+                    var is = now[(pivot.row + i) + "," + (pivot.column + j)];
+                    matches = was !== undefined && is !== undefined &&
+                        is.label === was.label &&
+                        is.orientation === turned(was.orientation, clockwise);
+                }
+            }
+            if (!matches)
+                continue;
+            var labels = block.map(function(p) {
+                var c = layout.squares.find(function(c) {
+                    return c.row + "," + c.column === p;
+                });
+                return board_announced_label(c.element);
+            });
+            return "Rotated " + (clockwise ? "clockwise" : "anticlockwise") +
+                ". " + labels.join(", ") + ".";
+        }
+    }
+    return null;
+}
+
 // The tiles that moved between two published models, and which way:
 // "7 moved left.", "5, 6 and 7 moved left.", "5 and 6 moved." or
 // "14 tiles moved.". Null if no tile moved.
-function board_moves(before, after) {
+function board_tile_moves(before, after) {
     var old = {}, moved = [], i;
     var key = function(e) { return e.kind + " " + e.id; };
     for (i = 0; i < before.length; i++)
@@ -902,6 +1282,10 @@ var board_style = {
     surround_stale: false,
     // A restyle has been asked for and not yet run.
     restyle_queued: false,
+    // The latest Board's rectangle, and each Tile's since, by id, in the
+    // puzzle's drawing coordinates: where Arrows and Pivots sit.
+    board_rect: null,
+    tile_rects: {},
     // This puzzle's Custom Colours, from custom_colours_parse(): for
     // each appearance, the colours the player has replaced, by name,
     // as #rrggbb.
@@ -925,7 +1309,10 @@ var board_colour_presets = ["standard", "high-contrast", "yellow-on-black",
 // canvas around the board. "odd-tiles" and "even-tiles" are the tiles
 // with odd and even numbers, as the Mac colours them. "flash" and
 // "flash-alternate" are the two phases of a completion flash, the Mac's
-// "Flash light" and "Flash dark".
+// "Flash light" and "Flash dark". A puzzle with Arrows, Pivots, oriented
+// Tiles or a keyboard cursor drawn as elements also has "arrows",
+// "pivots", "orientation-marks" and "cursor", copied the same way; a
+// puzzle without one leaves that element, or that mark, to itself.
 var element_colour_defaults = {
     "Fifteen": {
         "standard": {
@@ -1030,7 +1417,11 @@ var element_system_colours = {
     "odd-tiles":    { system: "ButtonFace", over: "spaces" },
     "even-tiles":   { system: "ButtonFace", over: "spaces" },
     "tile-numbers": { system: "ButtonText", over: "even-tiles" },
-    "flash":        { system: "Highlight", over: "spaces" }
+    "flash":        { system: "Highlight", over: "spaces" },
+    "arrows":       { system: "ButtonText", over: "background" },
+    "pivots":       { system: "ButtonText", over: "odd-tiles" },
+    "orientation-marks": { system: "ButtonText", over: "odd-tiles" },
+    "cursor":       { system: "Highlight", over: "spaces" }
 };
 
 // The element colour an element of `kind` with this id is drawn in. A
@@ -1062,6 +1453,15 @@ function board_media_query(query) {
 var board_dark_query = board_media_query("(prefers-color-scheme: dark)");
 var board_contrast_query = board_media_query("(prefers-contrast: more)");
 var board_forced_query = board_media_query("(forced-colors: active)");
+var board_reduced_motion_query =
+    board_media_query("(prefers-reduced-motion: reduce)");
+
+// Whether the browser asks for reduced motion: then a move jumps to
+// where it ends instead of animating (post_move() in emcc.c), in every
+// puzzle, whatever its board style. A completion flash still runs.
+function board_reduce_motion() {
+    return board_query_matches(board_reduced_motion_query);
+}
 
 function board_query_matches(query) {
     return query !== null && query.matches;
@@ -1086,12 +1486,15 @@ function board_setting_save(key, value) {
 
 // The colours a player can replace with Custom Colours, in the order
 // the Colours dialog shows them, with the dialog's names for them.
+// A puzzle's dialog shows only those its colour table has.
 var custom_colour_names = ["background", "board", "spaces", "odd-tiles",
-                           "even-tiles", "tile-numbers"];
+                           "even-tiles", "tile-numbers", "arrows", "pivots",
+                           "orientation-marks", "cursor"];
 var custom_colour_labels = {
     "background": "Background", "board": "Board", "spaces": "Spaces",
     "odd-tiles": "Odd tiles", "even-tiles": "Even tiles",
-    "tile-numbers": "Tile numbers"
+    "tile-numbers": "Tile numbers", "arrows": "Arrows", "pivots": "Pivots",
+    "orientation-marks": "Orientation marks", "cursor": "Cursor"
 };
 // Names stored by earlier versions, and the colours each now stands
 // for where those have no colour of their own: one Tiles colour was
@@ -1324,36 +1727,95 @@ function board_tile_border(w, h) {
 }
 
 // Called for every board element the puzzle draws. Returns whether we
-// drew it.
+// drew it. Where the Board and the Tiles are is kept whatever the
+// style, for drawing Arrows and Pivots, which are placed against them.
 function board_element_draw(kind, flags, id, label, x, y, w, h, label_y) {
     board_style.converted = true;
+    var name = element_kinds[kind];
+    if (name === "board") {
+        board_style.board_rect = { x: x, y: y, w: w, h: h };
+        board_style.tile_rects = {};
+    } else if (name === "tile") {
+        board_style.tile_rects[id] = { x: x, y: y, w: w, h: h };
+    }
     if (!board_style_modern())
         return false;
-    var body = element_colour(element_body_colour(element_kinds[kind], id));
+    switch (name) {
+      case "tile":
+        return board_draw_tile(flags, id, label, x, y, w, h, label_y);
+      case "arrow":
+        return board_draw_arrow(flags, x, y, w, h);
+      case "pivot":
+        return board_draw_pivot(flags, x, y, w, h);
+    }
+    var body = element_colour(element_body_colour(name, id));
+    if (body === null)
+        return false;
+    var flash = element_flash_colour(flags);
+    if (flash !== null)
+        body = element_colour(flash);
+    ctx.fillStyle = body;
+    ctx.fillRect(x, y, w, h);
+    var edge = board_element_edge(name, body, flash !== null);
+    if (edge !== null && w > 2 && h > 2) {
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    }
+    board_draw_cursor(flags, x, y, w, h);
+    return true;
+}
+
+// Called for each frame of a rotating element: a Tile, drawn as at
+// rest, turned angle radians anticlockwise on screen about (cx, cy).
+// Returns whether we drew it: never under Classic, nor any other kind.
+function board_element_draw_rotated(kind, flags, id, label, x, y, w, h,
+                                    label_y, cx, cy, angle) {
+    if (!board_style_modern() || element_kinds[kind] !== "tile")
+        return false;
+    ctx.save();
+    // The canvas's y runs down, so a positive rotation is clockwise.
+    ctx.translate(cx, cy);
+    ctx.rotate(-angle);
+    ctx.translate(-cx, -cy);
+    var drawn = board_draw_tile(flags, id, label, x, y, w, h, label_y);
+    ctx.restore();
+    return drawn;
+}
+
+// A Tile: its border in the Spaces colour, so Tiles of one colour
+// don't run into each other, its body, any hairline, its orientation
+// mark, its focus ring, and its label. In a flash the Spaces flash
+// with the Tile, so the border does too.
+function board_draw_tile(flags, id, label, x, y, w, h, label_y) {
+    var body = element_colour(element_body_colour("tile", id));
     if (body === null)
         return false;
     var rest = body;
     var flash = element_flash_colour(flags);
     if (flash !== null)
         body = element_colour(flash);
-    // A Tile has a border in the Spaces colour, so Tiles of one colour
-    // don't run into each other. In a flash the Spaces flash with the
-    // Tile, so the border does too.
-    var bx = x, by = y, bw = w, bh = h;
-    if (element_kinds[kind] === "tile") {
-        var border = board_tile_border(w, h);
-        ctx.fillStyle = flash !== null ? body : element_colour("spaces");
-        ctx.fillRect(x, y, w, h);
-        bx += border; by += border; bw -= 2 * border; bh -= 2 * border;
-    }
+    var border = board_tile_border(w, h);
+    ctx.fillStyle = flash !== null ? body : element_colour("spaces");
+    ctx.fillRect(x, y, w, h);
+    var bx = x + border, by = y + border, bw = w - 2 * border, bh = h - 2 * border;
     ctx.fillStyle = body;
     ctx.fillRect(bx, by, bw, bh);
-    var edge = board_element_edge(element_kinds[kind], body, flash !== null);
+    var edge = board_element_edge("tile", body, flash !== null);
     if (edge !== null && bw > 2 && bh > 2) {
         ctx.strokeStyle = edge;
         ctx.lineWidth = 1;
         ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     }
+    var orientation = element_orientation(flags);
+    var mark = orientation !== null ? element_colour("orientation-marks", body) :
+        null;
+    if (mark !== null) {
+        ctx.fillStyle = mark;
+        board_orientation_mark_path(orientation, bx, by, bw, bh);
+        ctx.fill();
+    }
+    board_draw_cursor(flags, bx, by, bw, bh);
     if (label !== null) {
         // As draw_text() would with FONT_VARIABLE, a third of the
         // height, and ALIGN_VCENTRE | ALIGN_HCENTRE.
@@ -1367,6 +1829,176 @@ function board_element_draw(kind, flags, id, label, x, y, w, h, label_y) {
         ctx.fillText(label, x + ((w / 2) | 0), label_y);
     }
     return true;
+}
+
+// How wide a focus ring is, in the puzzle's drawing coordinates: 2 CSS
+// pixels at 100% Board Zoom, growing and shrinking with it, but never
+// under 1 CSS pixel.
+function board_focus_ring_width() {
+    var zoom = board_zoom_scale() || board_zoom.fitted || 1;
+    var dpr = window.devicePixelRatio || 1;
+    return Math.max(1, 2 * zoom) * dpr / fe_scale;
+}
+
+// The focus ring of an element under the keyboard cursor
+// (ELEMENT_CURSOR), along the inside of its rectangle, in the Cursor
+// colour. Nothing if the flags don't have it or there's no colour.
+function board_draw_cursor(flags, x, y, w, h) {
+    if (!(flags & 4))
+        return;
+    var colour = element_colour("cursor");
+    var width = Math.min(board_focus_ring_width(), Math.min(w, h) / 2);
+    if (colour === null || width <= 0)
+        return;
+    ctx.save();
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = width;
+    ctx.strokeRect(x + width / 2, y + width / 2, w - width, h - width);
+    ctx.restore();
+}
+
+// Which way an Arrow at this rectangle points: away from the Board,
+// the way it shifts its row or column.
+function board_arrow_direction(x, y, w, h) {
+    var board = board_style.board_rect;
+    if (!board)
+        return "up";
+    if (x + w <= board.x) return "left";
+    if (x >= board.x + board.w) return "right";
+    if (y + h <= board.y) return "up";
+    return "down";
+}
+
+// Upstream's 7-point arrow (sixteen.c's draw_arrow) in a rectangle, as a
+// path, in fractions of its side: the tip three-quarters of the way
+// out, the head across the middle half, the shaft a quarter wide.
+function board_arrow_path(direction, x, y, w, h) {
+    // [along, across], along running from the Board's side outwards.
+    var shape = [[0.75, 0.5], [0.5, 0.75], [0.5, 0.625], [0.25, 0.625],
+                 [0.25, 0.375], [0.5, 0.375], [0.5, 0.25]];
+    ctx.beginPath();
+    shape.forEach(function(p, i) {
+        var along = p[0], across = p[1], px, py;
+        switch (direction) {
+          case "up": px = x + across * w; py = y + h - along * h; break;
+          case "down": px = x + across * w; py = y + along * h; break;
+          case "left": px = x + w - along * w; py = y + across * h; break;
+          default: px = x + along * w; py = y + across * h; break;
+        }
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+}
+
+// An Arrow: the Background over its rectangle, then Upstream's arrow
+// shape in the Arrows colour, pointing away from the Board, with round
+// joins, and its focus ring. Declined without an Arrows colour.
+function board_draw_arrow(flags, x, y, w, h) {
+    var fill = element_colour("arrows");
+    if (fill === null)
+        return false;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = element_colour("background");
+    ctx.fillRect(x, y, w, h);
+    board_arrow_path(board_arrow_direction(x, y, w, h), x, y, w, h);
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = fill;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = Math.max(1, Math.min(w, h) / 24);
+    ctx.fill();
+    ctx.stroke();
+    board_draw_cursor(flags, x, y, w, h);
+    ctx.restore();
+    return true;
+}
+
+// Whether a Pivot at this rectangle is an odd block's: its centre lies
+// inside a single Tile, away from its edges, rather than where Tiles
+// meet.
+function board_odd_block_pivot(x, y, w, h) {
+    var cx = x + w / 2, cy = y + h / 2, rects = board_style.tile_rects;
+    return Object.keys(rects).some(function(id) {
+        var t = rects[id];
+        return cx >= t.x + t.w / 4 && cx < t.x + t.w * 3 / 4 &&
+            cy >= t.y + t.h / 4 && cy < t.y + t.h * 3 / 4;
+    });
+}
+
+// A Pivot's dot: a fifth of a Tile across, and at least 1.
+function board_pivot_dot_diameter() {
+    var rects = board_style.tile_rects, ids = Object.keys(rects);
+    var tile = ids.length > 0 ? Math.min(rects[ids[0]].w, rects[ids[0]].h) : 0;
+    return Math.max(1, tile / 5);
+}
+
+// A Pivot, an overlay: a filled dot in the Pivots colour at its centre,
+// and a ring round it for the keyboard cursor, both inside its
+// rectangle. The rest of the rectangle is left as the Tiles left it. An
+// odd block's Pivot draws nothing. Declined without a Pivots colour.
+function board_draw_pivot(flags, x, y, w, h) {
+    var fill = element_colour("pivots");
+    if (fill === null)
+        return false;
+    if (board_odd_block_pivot(x, y, w, h))
+        return true;
+    var cx = x + w / 2, cy = y + h / 2, side = Math.min(w, h);
+    var diameter = Math.min(board_pivot_dot_diameter(), side);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(cx, cy, diameter / 2, 0, 2 * Math.PI);
+    ctx.fill();
+    var cursor = (flags & 4) ? element_colour("cursor") : null;
+    if (cursor !== null) {
+        // Between the dot and the rectangle's edge, hugging the edge.
+        var room = (side - diameter) / 2;
+        var width = Math.min(board_focus_ring_width(), Math.max(1, room * 0.6));
+        ctx.strokeStyle = cursor;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.arc(cx, cy, side / 2 - width / 2, 0, 2 * Math.PI);
+        ctx.stroke();
+    }
+    ctx.restore();
+    return true;
+}
+
+// An oriented Tile's mark, as a path: a triangle a fifth of the Tile
+// wide and a ninth deep, its tip an eighth of the Tile in from the edge
+// it points to, clear of the label in the middle.
+function board_orientation_mark_path(direction, x, y, w, h) {
+    var side = Math.min(w, h);
+    var half = side / 10, depth = side / 9, gap = side / 8;
+    var cx = x + w / 2, cy = y + h / 2, points;
+    switch (direction) {
+      case "up":
+        points = [[cx, y + gap], [cx + half, y + gap + depth],
+                  [cx - half, y + gap + depth]];
+        break;
+      case "down":
+        points = [[cx, y + h - gap], [cx - half, y + h - gap - depth],
+                  [cx + half, y + h - gap - depth]];
+        break;
+      case "left":
+        points = [[x + gap, cy], [x + gap + depth, cy - half],
+                  [x + gap + depth, cy + half]];
+        break;
+      default:
+        points = [[x + w - gap, cy], [x + w - gap - depth, cy + half],
+                  [x + w - gap - depth, cy - half]];
+        break;
+    }
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    ctx.lineTo(points[1][0], points[1][1]);
+    ctx.lineTo(points[2][0], points[2][1]);
+    ctx.closePath();
 }
 
 // Called for every rectangle drawn in colour 0, with that colour.
@@ -1509,7 +2141,10 @@ function colours_dialog() {
     });
     dlg_form.appendChild(fieldset);
 
-    custom_colour_names.forEach(function(colour) {
+    var table = element_colour_table() || element_colour_defaults["Fifteen"];
+    custom_colour_names.filter(function(colour) {
+        return table.standard.light.normal[colour] !== undefined;
+    }).forEach(function(colour) {
         var row = { name: colour };
         var div = document.createElement("div");
         div.className = "colourrow";
@@ -1599,6 +2234,12 @@ function board_style_init() {
         function(query) {
             if (query !== null)
                 query.addListener(board_restyle);
+        });
+    // Turned on, reduced motion ends a move that's animating now.
+    if (board_reduced_motion_query !== null)
+        board_reduced_motion_query.addListener(function() {
+            if (board_reduce_motion() && command)
+                command(12);
         });
 }
 
@@ -2258,16 +2899,21 @@ function initPuzzle() {
         }
     };
 
-    // A press on a square of the accessible board is a left click at
-    // its centre, through the same entry points as the mouse. If it has
-    // no effect, that's announced.
-    board_square_press = function(x, y, square) {
-        board_announce_begin("move", square);
+    // A press on the accessible board is a click at the centre of
+    // what was pressed, through the same entry points as the mouse:
+    // with the left button, or the right (2) for a Rotations button
+    // turning clockwise. If a square's press has no effect, that's
+    // announced.
+    board_square_press = function(x, y, element, button) {
+        button = button || 0;
+        board_announce_begin("move", element &&
+                             (element.kind === "tile" ||
+                              element.kind === "space") ? element : undefined);
         board_elements.press_result = null;
-        var used = mousedown(x, y, 0);
+        var used = mousedown(x, y, button);
         var no_effect = board_press_had_no_effect();
         board_announce_end(used && !no_effect, no_effect);
-        mouseup(x, y, 0);
+        mouseup(x, y, button);
     };
 
     // Set up keyboard handlers. We call event.preventDefault()

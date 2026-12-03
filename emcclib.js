@@ -350,9 +350,38 @@ mergeInto(LibraryManager.library, {
      */
     js_element: function(kind, flags, id, label, x, y, w, h, label_y) {
         label = label ? UTF8ToString(label) : null;
-        board_element_record(kind, id, label, x, y, w, h);
+        board_element_record(kind, flags, id, label, x, y, w, h);
         return board_element_draw(kind, flags, id, label, x, y, w, h,
                                   label_y);
+    },
+
+    /*
+     * bool js_element_rotated(int kind, unsigned flags, int id,
+     *                         const char *label, int x, int y, int w,
+     *                         int h, int label_y, int cx, int cy,
+     *                         float angle);
+     *
+     * Draw a board element turned by angle radians, anticlockwise on
+     * screen, about (cx, cy), in the Modern board style (see
+     * draw_element_rotated() in devel.but). The rectangle is where it
+     * is unturned. It's a frame of an animation, so it isn't recorded.
+     * Returns true if we drew it, or false if the puzzle should.
+     */
+    js_element_rotated: function(kind, flags, id, label, x, y, w, h, label_y,
+                                 cx, cy, angle) {
+        label = label ? UTF8ToString(label) : null;
+        return board_element_draw_rotated(kind, flags, id, label, x, y, w, h,
+                                          label_y, cx, cy, angle);
+    },
+
+    /*
+     * bool js_reduce_motion(void);
+     *
+     * Whether the browser asks for reduced motion, so that a move
+     * jumps to its end instead of animating.
+     */
+    js_reduce_motion: function() {
+        return board_reduce_motion();
     },
 
     /*

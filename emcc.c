@@ -71,7 +71,11 @@ extern void js_canvas_end_draw(drawing *dr);
 extern bool js_element(int kind, unsigned int flags, int id,
                        const char *label, int x, int y, int w, int h,
                        int label_y);
+extern bool js_element_rotated(int kind, unsigned int flags, int id,
+                               const char *label, int x, int y, int w, int h,
+                               int label_y, int cx, int cy, float angle);
 extern void js_end_draw_state(bool at_rest, int status);
+extern bool js_reduce_motion(void);
 extern void js_canvas_draw_rect(drawing *dr,
                                 int x, int y, int w, int h, int colour);
 extern void js_canvas_clip(drawing *dr, int x, int y, int w, int h);
@@ -401,6 +405,13 @@ void frontend_default_colour(frontend *fe, float *output)
  */
 static void post_move(void)
 {
+    /*
+     * With the browser asking for reduced motion, a move jumps to
+     * where it ends, as if its animation were over. A completion
+     * flash still runs: it moves nothing.
+     */
+    if (js_reduce_motion())
+        midend_stop_anim(me);
     js_enable_undo_redo(midend_can_undo(me), midend_can_redo(me));
     js_update_key_labels(midend_current_key_label(me, CURSOR_SELECT2),
                          midend_current_key_label(me, CURSOR_SELECT));
@@ -686,6 +697,26 @@ static bool js_draw_element(drawing *dr, int kind, unsigned int flags,
 }
 
 /*
+ * A rotating element (see draw_element_rotated() in devel.but) is
+ * passed on to JS like any other, with the point it turns about and
+ * the angle, to draw turned in the Modern board style. JS doesn't
+ * record it: it comes only in the frames of an animation.
+ */
+static bool js_draw_element_rotated(drawing *dr, int kind,
+                                    unsigned int flags, int id,
+                                    const char *label,
+                                    int x, int y, int w, int h, int colour,
+                                    int cx, int cy, float angle)
+{
+    int label_y = 0;
+
+    if (label)
+        label_y = y + h/2 + js_canvas_find_font_midpoint(h/3, false);
+    return js_element_rotated(kind, flags, id, label, x, y, w, h, label_y,
+                              cx, cy, angle);
+}
+
+/*
  * After each redraw, tell JS whether the board is at rest (no move
  * animation pending, so its model of the board can be trusted) and
  * what the game's status is.
@@ -722,6 +753,7 @@ static const struct drawing_api js_drawing = {
     js_text_fallback,
     js_draw_thick_line,
     js_draw_element,
+    js_draw_element_rotated,
 };
 
 /* ----------------------------------------------------------------------
@@ -966,6 +998,14 @@ void command(int n)
          * redraws only what it thinks has changed.
          */
         midend_force_redraw(me);
+        break;
+      case 12:                         /* reduced motion was turned on */
+        /*
+         * A move animating now jumps to its end, as the next one
+         * will.
+         */
+        midend_stop_anim(me);
+        post_move();
         break;
     }
 }

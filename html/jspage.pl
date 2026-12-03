@@ -360,21 +360,25 @@ main {
 }
 
 #puzzleboard, #puzzleboard [role=row], #puzzleboard [role=cell],
-#puzzleboard button {
-    /* The accessible board, laid over the canvas. It shows nothing,
-     * and mouse and touch events pass through it to the canvas. */
+#puzzleboard button,
+#puzzlerotations, #puzzlerotations [role=row], #puzzlerotations [role=cell],
+#puzzlerotations button {
+    /* The accessible board, and its Rotations table for a board whose
+     * blocks turn, laid over the canvas. They show nothing, and mouse
+     * and touch events pass through them to the canvas. */
     position: absolute;
     pointer-events: none;
 }
 
-#puzzleboard [role=row] {
+#puzzleboard [role=row], #puzzlerotations [role=row] {
     /* A row spans the board; its top and height are set per row. */
     left: 0;
     width: 100%;
 }
 
-#puzzleboard button {
-    /* A square's button fills its cell. */
+#puzzleboard button, #puzzlerotations button {
+    /* A square's button fills its cell. A Pivot's two buttons share
+     * theirs, side by side. */
     left: 0;
     top: 0;
     width: 100%;
