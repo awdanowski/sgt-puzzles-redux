@@ -2371,6 +2371,33 @@ frame the back end would otherwise draw.
 
 \dd A piece which sits on the board.
 
+\dt \cw{ELEMENT_ARROW}
+
+\dd A control at the edge of the board which moves a whole row or
+column when it is clicked, such as the arrows round Sixteen's grid.
+It shows no text, so its \c{label} is \cw{NULL}.
+
+\dt \cw{ELEMENT_PIVOT}
+
+\dd The centre of a block of tiles which turns when it is clicked,
+such as the centre of each block Twiddle can rotate. It shows no
+text, so its \c{label} is \cw{NULL}. A pivot is an \e{overlay}: it
+sits on top of the tiles round it, and its rectangle is only as big
+as the mark the front end draws for it. Unlike every other kind, a
+front end which draws a pivot paints only that mark, and leaves the
+rest of the rectangle as the tiles beneath left it, so the back end
+draws each pivot after the tiles it lies on, and again whenever one
+of them is redrawn. When it redraws a pivot because one tile under
+it was redrawn, it clips to that tile first, so the mark is never
+drawn twice over a tile which was not redrawn (a front end's mark may
+have soft edges which would darken).
+
+A back end which sends arrows or pivots chooses their \c{id}s so that
+a front end can tell from the id alone where each one sits, and
+documents how, since that is what a front end puts into words (such
+as \q{Row 2, left}) for a screen reader. The label stays \cw{NULL}:
+a back end never sends sentences.
+
 \c{flags} is a bitmask describing the element's state, or 0 if the
 element is at rest. The flags name states of the element, never
 colours: the front end decides how each state looks. They are:
@@ -2389,7 +2416,30 @@ between two looks passes \cw{ELEMENT_FLASH} on the lit frames and
 \cw{ELEMENT_FLASH_ALT} on the others; one whose flash has a single
 look passes only \cw{ELEMENT_FLASH}. A front end which ignores
 \cw{ELEMENT_FLASH_ALT} draws those frames at rest, and still shows a
-flash. Front ends ignore any flag they do not know.
+flash.
+
+\dt \cw{ELEMENT_CURSOR}
+
+\dd The element is under the keyboard cursor. It may be combined
+with any other flag. A back end sets it on every element the cursor
+covers: if the cursor covers a block of tiles, every tile in the
+block has it, and so does the block's pivot. Since the front end
+draws the cursor, an element whose \cw{ELEMENT_CURSOR} flag changes
+must be sent again even where the back end's own drawing would not
+change; such a call needs no fallback, because a front end which
+declines it has nothing to draw.
+
+\dt \cw{ELEMENT_ORIENTED}
+
+\dd The element shows which way up it is, such as a tile in
+Twiddle's orientable mode. The two bits of \cw{ELEMENT_DIR_MASK}
+then say which way it points: \cw{ELEMENT_DIR_UP},
+\cw{ELEMENT_DIR_RIGHT}, \cw{ELEMENT_DIR_DOWN} or
+\cw{ELEMENT_DIR_LEFT}. Without \cw{ELEMENT_ORIENTED} those bits are
+0 and mean nothing. The direction is not part of the label, which is
+still only what the element shows (such as \cw{"7"}).
+
+Front ends ignore any flag they do not know.
 
 \c{id} is the back end's own number for this particular element (for
 example, the number on a tile), or 0 if it has none. Together with
@@ -2440,6 +2490,63 @@ since colours which suit one player may be unreadable to another.
 This function is used for drawing only. Since no printing
 implementation provides it, back ends need not avoid calling it
 while printing: they will simply receive \cw{false} and fall back.
+
+\S{drawing-draw-element-rotated} \cw{draw_element_rotated()}
+
+\c bool draw_element_rotated(drawing *dr, int kind, unsigned int flags,
+\c                           int id, const char *label,
+\c                           int x, int y, int w, int h, int colour,
+\c                           int cx, int cy, float angle);
+
+Draws a board element turned part of the way round a point, for the
+frames of an animation in which a block of tiles rotates, as in
+Twiddle, or a single tile does, as in Net. It is a separate function
+from \cw{draw_element()} (\k{drawing-draw-element}), whose
+arguments are the same and mean the same, with three more:
+
+\dt \c{cx}, \c{cy}
+
+\dd The point the element turns about, in the same coordinates as
+its rectangle: for a block, its centre.
+
+\dt \c{angle}
+
+\dd How far the element has turned, in radians, anticlockwise as
+seen on the screen. 0 is unturned, and \cw{PI/2} a quarter turn
+anticlockwise. This is the angle whose cosine and sine a back end
+would use to turn its own drawing, with a point at \c{(dx, dy)} from
+the centre drawn at \c{(c*dx + s*dy, -s*dx + c*dy)}.
+
+The rectangle (\c{x}, \c{y}, \c{w}, \c{h}) is the element's
+\e{unturned} rectangle, where it would be drawn with an angle of 0;
+the front end turns it about (\c{cx}, \c{cy}) itself.
+
+It returns \cw{true} if the front end drew the whole turned element,
+label included, and \cw{false} if it drew nothing, in which case
+the back end draws its own turned element, as it would without this
+function:
+
+\c if (!draw_element_rotated(dr, ELEMENT_TILE, flags, id, text,
+\c                           x, y, w, h, colour, cx, cy, angle))
+\c     draw_my_own_turned_tile(dr, ...);
+
+The back end still does everything around the element itself. It
+clips to the area which is rotating, paints whatever lies under the
+turning elements, and calls \cw{draw_update()}, exactly as it would
+for its own turned drawing. Unlike \cw{draw_element()}, the front
+end does not paint every pixel of the rectangle: it draws only the
+element, turned, and leaves the pixels its turned shape does not
+cover as the back end left them.
+
+Calls to this function come only during a move animation, so they
+carry no guarantee of identity (\k{drawing-draw-element-identity}),
+and a front end does not record them in its model of the board. At
+the end of the animation the back end draws the elements at rest
+with \cw{draw_element()} as usual.
+
+Like \cw{draw_element()}, this function is optional for front ends,
+and is used for drawing only: no printing implementation provides
+it.
 
 \S2{drawing-draw-element-identity} Identity of board elements
 
@@ -3106,6 +3213,51 @@ body in that colour or map it to a colour of its own, but should not
 rely on the puzzle's other colours (such as highlight and lowlight
 colours used to draw bevels) to give the element depth: it chooses
 those itself.
+
+An \cw{ELEMENT_PIVOT} is the one exception to painting every pixel:
+it is an overlay, so the front end draws only its mark, inside the
+rectangle, and leaves the rest of the rectangle as it was. A front
+end which draws \cw{ELEMENT_CURSOR} should draw it the same way for
+every kind, such as a focus ring inside the rectangle, and one which
+draws a pivot with \cw{ELEMENT_CURSOR} draws the ring round the
+pivot's mark. A front end which draws neither leaves the back end to
+draw its own cursor, as it always has.
+
+\S{drawingapi-draw-element-rotated} \cw{draw_element_rotated()}
+
+\c bool (*draw_element_rotated)(drawing *dr, int kind,
+\c                              unsigned int flags, int id,
+\c                              const char *label,
+\c                              int x, int y, int w, int h, int colour,
+\c                              int cx, int cy, float angle);
+
+This function behaves exactly like the back end
+\cw{draw_element_rotated()} function; see
+\k{drawing-draw-element-rotated}.
+
+It is optional, and independent of \cw{draw_element}: a front end may
+provide either, both or neither. An implementation which does not
+provide it should define this function pointer to be \cw{NULL}; as
+it is the last field of the structure, a front end written before it
+existed leaves it out and needs no change. The middleware in
+\cw{drawing.c} then returns \cw{false}, and the back end draws its
+own turned element.
+
+A front end which provides it should draw the element as its
+\cw{draw_element()} would at rest, with the same colours, label and
+state (such as \cw{ELEMENT_ORIENTED}'s mark), turned through
+\c{angle} radians anticlockwise about (\c{cx}, \c{cy}), so the
+element looks the same during the animation as before and after it.
+It must return \cw{false}, having drawn nothing, whenever its
+\cw{draw_element()} would decline the same element, and for any
+\c{kind} it does not recognise. It draws only the turned element,
+need not paint the rest of the rectangle, and keeps to the back
+end's clip. It records nothing in its model of the board, since the
+call comes in the middle of an animation.
+
+A front end which honours a system setting to reduce motion needs
+nothing special here: if it skips move animations, the back end
+never draws the turning frames, and never calls this function.
 
 \S{drawingapi-draw-update} \cw{draw_update()}
 

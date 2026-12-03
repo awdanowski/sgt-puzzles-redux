@@ -27,6 +27,10 @@ void draw_thick_line(drawing *dr, float thickness,
 bool draw_element(drawing *dr, int kind, unsigned int flags, int id,
                   const char *label, int x, int y, int w, int h,
                   int colour) { return false; }
+bool draw_element_rotated(drawing *dr, int kind, unsigned int flags, int id,
+                          const char *label, int x, int y, int w, int h,
+                          int colour, int cx, int cy, float angle)
+{ return false; }
 void draw_polygon(drawing *dr, const int *coords, int npoints,
                   int fillcolour, int outlinecolour) {}
 void draw_circle(drawing *dr, int cx, int cy, int radius,

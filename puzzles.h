@@ -121,10 +121,20 @@ typedef struct psdata psdata;
 #define ELEMENT_BOARD 1                /* the board and its frame */
 #define ELEMENT_SPACE 2                /* an empty place for a tile */
 #define ELEMENT_TILE  3                /* a piece sitting on the board */
+#define ELEMENT_ARROW 4                /* an edge control that shifts a line */
+#define ELEMENT_PIVOT 5                /* the centre of a block that rotates */
 
-/* Element state flags for draw_element(); never both at once */
+/* Element state flags for draw_element() */
 #define ELEMENT_FLASH     0x01         /* lit in a completion flash */
-#define ELEMENT_FLASH_ALT 0x02         /* a completion flash's other phase */
+#define ELEMENT_FLASH_ALT 0x02         /* a flash's other phase; never with FLASH */
+#define ELEMENT_CURSOR    0x04         /* under the keyboard cursor */
+#define ELEMENT_ORIENTED  0x08         /* shows which way up it is */
+/* Which way an ELEMENT_ORIENTED element points; 0 when it isn't oriented */
+#define ELEMENT_DIR_MASK  0x30
+#define ELEMENT_DIR_UP    0x00
+#define ELEMENT_DIR_RIGHT 0x10
+#define ELEMENT_DIR_DOWN  0x20
+#define ELEMENT_DIR_LEFT  0x30
 
 /* For printing colours */
 #define HATCH_SLASH     1
@@ -286,6 +296,9 @@ void draw_thick_line(drawing *dr, float thickness,
 		     float x1, float y1, float x2, float y2, int colour);
 bool draw_element(drawing *dr, int kind, unsigned int flags, int id,
                   const char *label, int x, int y, int w, int h, int colour);
+bool draw_element_rotated(drawing *dr, int kind, unsigned int flags, int id,
+                          const char *label, int x, int y, int w, int h,
+                          int colour, int cx, int cy, float angle);
 void clip(drawing *dr, int x, int y, int w, int h);
 void unclip(drawing *dr);
 void start_draw(drawing *dr);
@@ -843,6 +856,10 @@ struct drawing_api {
     bool (*draw_element)(drawing *dr, int kind, unsigned int flags, int id,
                          const char *label, int x, int y, int w, int h,
                          int colour);
+    bool (*draw_element_rotated)(drawing *dr, int kind, unsigned int flags,
+                                 int id, const char *label,
+                                 int x, int y, int w, int h, int colour,
+                                 int cx, int cy, float angle);
 };
 
 /*

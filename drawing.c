@@ -174,6 +174,18 @@ bool draw_element(drawing *dr, int kind, unsigned int flags, int id,
                                       x, y, w, h, colour);
 }
 
+bool draw_element_rotated(drawing *dr, int kind, unsigned int flags, int id,
+                          const char *label, int x, int y, int w, int h,
+                          int colour, int cx, int cy, float angle)
+{
+    drawing_internal *dri = PRIVATE_CAST(dr);
+    if (!dri->pub.api->draw_element_rotated)
+        return false;
+    return dri->pub.api->draw_element_rotated(dr, kind, flags, id, label,
+                                              x, y, w, h, colour,
+                                              cx, cy, angle);
+}
+
 void clip(drawing *dr, int x, int y, int w, int h)
 {
     drawing_internal *dri = PRIVATE_CAST(dr);
